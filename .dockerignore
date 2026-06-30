@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.github/
+terraform/.terraform/
+*.tfstate*
+.env
+*.md
+k8s/

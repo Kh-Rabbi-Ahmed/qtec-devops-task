@@ -1,0 +1,94 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  IMAGE_NAME: qtec-devops-task-api
+
+jobs:
+  # ---------------------------------------------------------------------
+  # 1. Build + 2. Run basic tests
+  # ---------------------------------------------------------------------
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: app/requirements*.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run tests
+        run: pytest -v
+
+  # ---------------------------------------------------------------------
+  # 3. Build the container image
+  # ---------------------------------------------------------------------
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        run: |
+          docker build -t ${{ env.IMAGE_NAME }}:${{ github.sha }} \
+                       -t ${{ env.IMAGE_NAME }}:latest .
+
+      - name: Save image as artifact
+        run: docker save ${{ env.IMAGE_NAME }}:latest -o image.tar
+
+      - name: Upload image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: docker-image
+          path: image.tar
+          retention-days: 1
+
+  # ---------------------------------------------------------------------
+  # 4. Deploy the updated application (zero-downtime rolling restart)
+  # ---------------------------------------------------------------------
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Download image artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-image
+
+      - name: Load image
+        run: docker load -i image.tar
+
+      # NOTE: in a real deployment this step would `ssh` into the target
+      # host (or call the cloud provider's API / kubectl) and trigger the
+      # rolling restart script below. Shown here as the deploy command
+      # that would run on the server.
+      - name: Deploy (rolling restart, one replica at a time)
+        run: |
+          echo "Would run on target host: ./scripts/deploy.sh"
+          echo "This restarts api1 -> health check -> api2 -> health check -> api3"
+          echo "Nginx keeps routing to healthy replicas throughout, so zero downtime."
